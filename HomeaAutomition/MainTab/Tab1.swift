@@ -61,3 +61,6 @@ struct Tab1: View {
         }
     }
 }
+#Preview {
+    Tab1()
+}

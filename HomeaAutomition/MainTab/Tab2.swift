@@ -4,41 +4,47 @@
 //
 //  Created by Habishek on 15/05/26.
 //
+//
+//  Tab2.swift
+//  HomeaAutomition
+//
+//  Created by Habishek on 15/05/26.
+//  Rewired to actually use CustomTabBar (it wasn't being used before —
+//  this file was still using the native TabView/.tabItem underneath).
+//
 
 import Foundation
 import SwiftUI
 import CoreBluetooth
+import UIKit
+
 struct Tab2: View {
     @StateObject private var bleManager = BLEManager.shared
     @State private var selectedTab = 0
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            ScannerView()
-                .tabItem {
-                    Label("Scanner", systemImage: "antenna.radiowaves.left.and.right")
+        ZStack(alignment: .bottom) {
+            Group {
+                switch selectedTab {
+                case 0: ScannerView()
+                case 1: BondedDevicesView()
+                case 2: DashboardView()
+                default: SettingsView()
                 }
-                .tag(0)
+            }
+            .id(selectedTab)
+            .transition(
+                .asymmetric(
+                    insertion: .opacity.combined(with: .scale(scale: 0.98)),
+                    removal: .opacity
+                )
+            )
+            .animation(.easeOut(duration: 0.28), value: selectedTab)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(edges: .bottom)
 
-            BondedDevicesView()
-                .tabItem {
-                    Label("Bonded", systemImage: "link.circle.fill")
-                }
-                .tag(1)
-
-            DashboardView()
-                .tabItem {
-                    Label("Dashboard", systemImage: "square.grid.2x2.fill")
-                }
-                .tag(2)
-
-            SettingsView()
-                .tabItem {
-                    Label("Settings", systemImage: "gearshape.fill")
-                }
-                .tag(3)
+            CustomTabBar(selectedTab: $selectedTab)
         }
-        .accentColor(.cyan)
         .preferredColorScheme(.dark)
         .alert("Bluetooth Error", isPresented: .constant(bleManager.errorMessage != nil)) {
             Button("OK") { bleManager.errorMessage = nil }
@@ -54,4 +60,8 @@ struct Tab2: View {
             Text(bleManager.errorMessage ?? "")
         }
     }
+}
+
+#Preview {
+    Tab2()
 }

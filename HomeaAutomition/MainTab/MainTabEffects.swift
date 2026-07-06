@@ -4,267 +4,258 @@
 //
 //  Created by Habishek on 15/05/26.
 //
-
 import Foundation
-
 import SwiftUI
-import CoreBluetooth
-import Combine
+import UIKit
+import AudioToolbox
 
+// MARK: - Haptics
+// Two-stage haptic language: a light "touch" tick the instant a finger
+// lands, then a firmer "commit" impact when the selection actually
+// changes. That two-step is what makes native iOS controls feel
+// expensive — a single haptic reads as flat by comparison.
 
-// MARK: - Custom Tab Bar Replacement
+enum Haptics {
+    static func touch() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+    static func commit() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.85)
+    }
+}
+
+// MARK: - Reward particles
+// A tiny, cheap burst fired only on the tab that wins the selection.
+// Pure SwiftUI state + easeOut, auto-cleans itself up — no timers.
+
+private struct Spark: Identifiable {
+    let id = UUID()
+    let angle: Double
+    var distance: CGFloat = 0
+    var opacity: Double = 1
+    var scale: CGFloat = 1
+}
+
+private struct SparkBurst: View {
+    let trigger: Int
+    let tint: Color
+
+    @State private var sparks: [Spark] = []
+
+    var body: some View {
+        ZStack {
+            ForEach(sparks) { s in
+                Circle()
+                    .fill(tint)
+                    .frame(width: 5, height: 5)
+                    .offset(x: cos(s.angle) * s.distance, y: sin(s.angle) * s.distance)
+                    .opacity(s.opacity)
+                    .scaleEffect(s.scale)
+            }
+        }
+        .allowsHitTesting(false)
+        .onChange(of: trigger) { _, newValue in
+            guard newValue >= 0 else { return } // -1 = "not my burst, ignore"
+            fire()
+        }
+    }
+
+    private func fire() {
+        sparks = (0..<10).map { i in
+            Spark(angle: (Double(i) / 10) * 2 * .pi + Double.random(in: -0.15...0.15))
+        }
+        withAnimation(.easeOut(duration: 0.55)) {
+            for i in sparks.indices {
+                sparks[i].distance = CGFloat.random(in: 22...32)
+                sparks[i].opacity = 0
+                sparks[i].scale = 0.2
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+            sparks.removeAll()
+        }
+    }
+}
+
+// MARK: - Custom Tab Bar
+
 struct CustomTabBar: View {
     @Binding var selectedTab: Int
-    
+    @Namespace private var pillSpace
+    @State private var burstTrigger = 0
+
     let tabs = [
         ("antenna.radiowaves.left.and.right", "Scanner", 0),
         ("link.circle.fill", "Bonded", 1),
         ("square.grid.2x2.fill", "Dashboard", 2),
         ("gearshape.fill", "Settings", 3)
     ]
-    
-    @State private var wavePhase: CGFloat = 0
-    
+
     var body: some View {
-  
-        // Tab Bar Container Only
         ZStack {
-            // Glassmorphic background
-            RoundedRectangle(cornerRadius: 28)
+            // Glass base
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(.ultraThinMaterial)
+
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(
                     LinearGradient(
-                        gradient: Gradient(colors: [
-                            Color(white: 0.1).opacity(0.7),
-                            Color(white: 0.06).opacity(0.5)
-                        ]),
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        colors: [Color(white: 0.08).opacity(0.75), Color(white: 0.04).opacity(0.55)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
                     )
                 )
-            
-            // Neon border glow
-            RoundedRectangle(cornerRadius: 28)
+
+            // Neon edge
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .stroke(
                     LinearGradient(
-                        gradient: Gradient(colors: [
-                            Color.cyan.opacity(0.5),
-                            Color.blue.opacity(0.3),
-                            Color.purple.opacity(0.2),
-                            Color.cyan.opacity(0.1)
-                        ]),
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        colors: [.cyan.opacity(0.5), .blue.opacity(0.3), .purple.opacity(0.25)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
                     ),
-                    lineWidth: 1.5
+                    lineWidth: 1.2
                 )
-            
-            // Wave indicator under active tab
-            VStack {
-                Spacer()
-                WaveIndicator(selectedTab: selectedTab, wavePhase: wavePhase)
-                    .frame(height: 8)
-                    .frame(maxWidth: .infinity)
-                Spacer()
-            }
-            
-            // Tab items
+
             HStack(spacing: 0) {
                 ForEach(tabs, id: \.2) { icon, label, tag in
-                    TabBarItem(
+                    TabBarButton(
                         icon: icon,
                         label: label,
-                        tag: tag,
                         isSelected: selectedTab == tag,
-                        action: {
-                            withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
-                                selectedTab = tag
-                            }
+                        namespace: pillSpace,
+                        burstTrigger: burstTrigger
+                    ) {
+                        guard selectedTab != tag else { return }
+                        Haptics.commit()
+                        playTapSound()
+                        withAnimation(.interpolatingSpring(stiffness: 190, damping: 15)) {
+                            selectedTab = tag
                         }
-                    )
+                        burstTrigger += 1
+                    }
                     .frame(maxWidth: .infinity)
                 }
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 6)
         }
-        .frame(height: 70)
+        .frame(height: 72)
         .padding(.horizontal, 12)
         .padding(.vertical, 12)
-        .onReceive(
-            Timer.publish(every: 0.016, on: .main, in: .common).autoconnect()
-        ) { _ in
-            wavePhase = (wavePhase + 0.08).truncatingRemainder(dividingBy: .pi * 2)
-        }
+    }
+
+    private func playTapSound() {
+        // 1104 = Apple's built-in soft "Tock" click, used in system pickers.
+        AudioServicesPlaySystemSound(1104)
     }
 }
 
-// MARK: - Wave Indicator
-struct WaveIndicator: View {
-    let selectedTab: Int
-    let wavePhase: CGFloat
-    
-    var body: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let tabCount: CGFloat = 4
-            let tabWidth = width / tabCount
-            let selectedIndex = CGFloat(selectedTab)
-            let centerX = (selectedIndex + 0.5) * tabWidth
-            ZStack {
-                // Animated wave shape
-                WavePath(phase: wavePhase, centerX: centerX, screenWidth: width)
-                    .fill(
-                        LinearGradient(
-                            gradient: Gradient(colors: [
-                                Color.cyan.opacity(0.4),
-                                Color.blue.opacity(0.3),
-                                Color.purple.opacity(0.2)
-                            ]),
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-            }
-            .allowsHitTesting(false)
-        }
-    }
-}
+// MARK: - Individual Tab Button
 
-// MARK: - Wave Path Shape
-struct WavePath: Shape {
-    let phase: CGFloat
-    let centerX: CGFloat
-    let screenWidth: CGFloat
-    
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let width = 100
-        let height = rect.height
-        let startX = centerX - CGFloat(width / 2)
-        
-        path.move(to: CGPoint(x: startX, y: height / 2))
-        
-        for i in 0..<width {
-            let x = startX + CGFloat(i)
-            let normalizedX = CGFloat(i) / CGFloat(width)
-            let waveAmount = sin((normalizedX * .pi) + phase) * 3 * (1 - abs(normalizedX - 0.5) * 2)
-            let y = height / 2 + waveAmount
-            path.addLine(to: CGPoint(x: x, y: y))
-        }
-        
-        path.addLine(to: CGPoint(x: startX + CGFloat(width), y: height))
-        path.addLine(to: CGPoint(x: startX, y: height))
-        path.closeSubpath()
-        
-        return path
-    }
-}
-
-// MARK: - Individual Tab Item
-struct TabBarItem: View {
+private struct TabBarButton: View {
     let icon: String
     let label: String
-    let tag: Int
     let isSelected: Bool
+    let namespace: Namespace.ID
+    let burstTrigger: Int
     let action: () -> Void
-    
+
     @State private var isPressed = false
-    @State private var glowIntensity: CGFloat = 0
-    
+    @State private var breathe: CGFloat = 1.0
+    @State private var pillSquish: CGFloat = 1.0
+
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
+            VStack(spacing: 5) {
                 ZStack {
-                    // Holographic glow ring
                     if isSelected {
-                        Circle()
-                            .stroke(
-                                AngularGradient(
-                                    gradient: Gradient(colors: [
-                                        .cyan,
-                                        .blue,
-                                        .purple,
-                                        .cyan
-                                    ]),
-                                    center: .center
-                                ),
-                                lineWidth: 2
+                        // The pill itself morphs between tabs via matchedGeometryEffect —
+                        // this is what makes it feel liquid instead of teleporting.
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.cyan.opacity(0.35), Color.purple.opacity(0.22)],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing
+                                )
                             )
-                            .frame(width: 48, height: 48)
-                            .opacity(0.6)
-                            .blur(radius: 0.5)
-                            .scaleEffect(1.15 + sin(Date().timeIntervalSince1970 * 2) * 0.08)
-                            .transition(.scale)
+                            .matchedGeometryEffect(id: "pill", in: namespace)
+                            .frame(width: 56, height: 40)
+                            .scaleEffect(x: 1, y: pillSquish, anchor: .bottom)
+                            .shadow(color: .cyan.opacity(0.35), radius: 8, y: 2)
                     }
-                    
-                    // Icon with neon glow
+
                     Image(systemName: icon)
-                        .font(.system(size: isSelected ? 22 : 20, weight: .semibold))
-                        .foregroundColor(isSelected ? .cyan : .gray)
-                        .shadow(color: isSelected ? Color.cyan.opacity(0.8) : .clear, radius: isSelected ? 12 : 0)
-                        .scaleEffect(isSelected ? 1.15 : 1.0)
-                        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isSelected)
-                    
-                    // Ripple on press
-                    if isPressed {
-                        Circle()
-                            .stroke(Color.cyan.opacity(0.4), lineWidth: 2)
-                            .frame(width: 56, height: 56)
-                            .scaleEffect(1.5)
-                            .opacity(0)
-                            .transition(.scale.combined(with: .opacity))
+                        .font(.system(size: isSelected ? 21 : 19, weight: .semibold))
+                        .foregroundStyle(
+                            isSelected
+                            ? AnyShapeStyle(LinearGradient(colors: [.white, .cyan], startPoint: .top, endPoint: .bottom))
+                            : AnyShapeStyle(Color.gray)
+                        )
+                        .symbolEffect(.bounce, value: isSelected)
+                        .scaleEffect(isSelected ? breathe : 1.0)
+                        .shadow(color: isSelected ? .cyan.opacity(0.7) : .clear, radius: isSelected ? 10 : 0)
+
+                    SparkBurst(trigger: isSelected ? burstTrigger : -1, tint: .cyan)
+                }
+                .frame(width: 56, height: 42)
+                .scaleEffect(isPressed ? 0.88 : 1.0)
+
+                Text(label)
+                    .font(.system(size: isSelected ? 10.5 : 9, weight: isSelected ? .bold : .medium, design: .rounded))
+                    .foregroundStyle(isSelected ? .cyan : .gray)
+                    .opacity(isSelected ? 1 : 0.65)
+            }
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    if !isPressed {
+                        isPressed = true
+                        Haptics.touch()
                     }
                 }
-                .frame(height: 48)
-                
-                Text(label)
-                    .font(.system(size: isSelected ? 11 : 9.5, weight: .semibold, design: .rounded))
-                    .foregroundColor(isSelected ? .cyan : .gray)
-                    .lineLimit(1)
-                    .opacity(isSelected ? 1 : 0.7)
-                    .animation(.easeInOut(duration: 0.2), value: isSelected)
+                .onEnded { _ in isPressed = false }
+        )
+        .animation(.spring(response: 0.25, dampingFraction: 0.55), value: isPressed)
+        .onChange(of: isSelected) { _, selected in
+            if selected {
+                // Squash on landing, then spring back tall — a liquid "plop".
+                pillSquish = 0.7
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.42)) {
+                    pillSquish = 1.0
+                }
+                // Slow breathing glow while active — handled entirely by
+                // Core Animation via repeatForever, not a Swift-side timer.
+                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                    breathe = 1.07
+                }
+            } else {
+                breathe = 1.0
             }
-        }
-        .pressEvents(onPress: { isPressed = true }, onRelease: { isPressed = false })
-        .onChange(of: isSelected) { _, newValue in
-            if newValue {
-                triggerBreathing()
-            }
-        }
-    }
-    
-    private func triggerBreathing() {
-        glowIntensity = 1.0
-        withAnimation(.easeInOut(duration: 2).repeatForever(autoreverses: true)) {
-            glowIntensity = 0.4
         }
     }
 }
 
 // MARK: - Press Events Modifier
+// Kept for backward compatibility in case other files in the project
+// reference .pressEvents(...).
+
 extension View {
     func pressEvents(onPress: @escaping () -> Void, onRelease: @escaping () -> Void) -> some View {
         modifier(PressEventsModifier(onPress: onPress, onRelease: onRelease))
     }
 }
+
 struct PressEventsModifier: ViewModifier {
     let onPress: () -> Void
     let onRelease: () -> Void
-    
+
     func body(content: Content) -> some View {
         content
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        onPress()
-                    }
-                    .onEnded { _ in
-                        onRelease()
-                    }
-                
+                    .onChanged { _ in onPress() }
+                    .onEnded { _ in onRelease() }
             )
-        
     }
-    
 }
-
