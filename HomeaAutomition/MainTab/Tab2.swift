@@ -4,22 +4,14 @@
 //
 //  Created by Habishek on 15/05/26.
 //
-//
-//  Tab2.swift
-//  HomeaAutomition
-//
-//  Created by Habishek on 15/05/26.
-//  Rewired to actually use CustomTabBar (it wasn't being used before —
-//  this file was still using the native TabView/.tabItem underneath).
-//
 
-import Foundation
+
 import SwiftUI
 import CoreBluetooth
 import UIKit
 
 struct Tab2: View {
-    @StateObject private var bleManager = BLEManager.shared
+    @ObservedObject private var bleManager = BLEManager.shared   // ✅ Changed from @StateObject
     @State private var selectedTab = 0
 
     var body: some View {

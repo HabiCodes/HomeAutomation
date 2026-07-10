@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>HomeConnect needs Bluetooth to discover, connect, and control your smart home devices nearby.</string>
+    <string>HomeConnect uses Bluetooth to securely discover, connect, and control your nearby smart home devices.</string>
     <key>NSBluetoothPeripheralUsageDescription</key>
-    <string>HomeConnect requires Bluetooth to communicate with smart home accessories.</string>
+    <string>Bluetooth is used to communicate with compatible smart home devices and accessories.</string>
     <key>UIBackgroundModes</key>
     <array>
         <string>bluetooth-central</string>
@@ -15,7 +15,7 @@
     <key>CFBundleDisplayName</key>
     <string>HomeConnect</string>
     <key>CFBundleIdentifier</key>
-    <string>com.yourcompany.HomeConnect</string>
+    <string>com.habishek.HomeaAutomition</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>CFBundleShortVersionString</key>

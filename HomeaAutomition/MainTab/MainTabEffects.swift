@@ -4,18 +4,13 @@
 //
 //  Created by Habishek on 15/05/26.
 //
-import Foundation
+
 import SwiftUI
 import UIKit
 import AudioToolbox
 
-// MARK: - Haptics
-// Two-stage haptic language: a light "touch" tick the instant a finger
-// lands, then a firmer "commit" impact when the selection actually
-// changes. That two-step is what makes native iOS controls feel
-// expensive — a single haptic reads as flat by comparison.
-
-enum Haptics {
+// MARK: - Haptics (System-aligned)
+private enum Haptics {
     static func touch() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
@@ -24,10 +19,7 @@ enum Haptics {
     }
 }
 
-// MARK: - Reward particles
-// A tiny, cheap burst fired only on the tab that wins the selection.
-// Pure SwiftUI state + easeOut, auto-cleans itself up — no timers.
-
+// MARK: - Spark Burst (Reward Particles)
 private struct Spark: Identifiable {
     let id = UUID()
     let angle: Double
@@ -44,18 +36,19 @@ private struct SparkBurst: View {
 
     var body: some View {
         ZStack {
-            ForEach(sparks) { s in
+            ForEach(sparks) { spark in
                 Circle()
                     .fill(tint)
                     .frame(width: 5, height: 5)
-                    .offset(x: cos(s.angle) * s.distance, y: sin(s.angle) * s.distance)
-                    .opacity(s.opacity)
-                    .scaleEffect(s.scale)
+                    .offset(x: cos(spark.angle) * spark.distance,
+                            y: sin(spark.angle) * spark.distance)
+                    .opacity(spark.opacity)
+                    .scaleEffect(spark.scale)
             }
         }
         .allowsHitTesting(false)
         .onChange(of: trigger) { _, newValue in
-            guard newValue >= 0 else { return } // -1 = "not my burst, ignore"
+            guard newValue >= 0 else { return }
             fire()
         }
     }
@@ -77,14 +70,14 @@ private struct SparkBurst: View {
     }
 }
 
-// MARK: - Custom Tab Bar
-
+// MARK: - Custom Tab Bar (Production)
 struct CustomTabBar: View {
     @Binding var selectedTab: Int
     @Namespace private var pillSpace
     @State private var burstTrigger = 0
 
-    let tabs = [
+    // Tab configuration – can be injected or hardcoded
+    private let tabs: [(icon: String, title: String, tag: Int)] = [
         ("antenna.radiowaves.left.and.right", "Scanner", 0),
         ("link.circle.fill", "Bonded", 1),
         ("square.grid.2x2.fill", "Dashboard", 2),
@@ -93,42 +86,51 @@ struct CustomTabBar: View {
 
     var body: some View {
         ZStack {
-            // Glass base
+            // Glass background
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(.ultraThinMaterial)
 
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [Color(white: 0.08).opacity(0.75), Color(white: 0.04).opacity(0.55)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing
+                        colors: [
+                            Color(white: 0.08).opacity(0.75),
+                            Color(white: 0.04).opacity(0.55)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     )
                 )
 
-            // Neon edge
+            // Subtle neon edge
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .stroke(
                     LinearGradient(
-                        colors: [.cyan.opacity(0.5), .blue.opacity(0.3), .purple.opacity(0.25)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing
+                        colors: [
+                            AppColors.accent.opacity(0.5),
+                            Color.blue.opacity(0.3),
+                            Color.purple.opacity(0.25)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     ),
                     lineWidth: 1.2
                 )
 
             HStack(spacing: 0) {
-                ForEach(tabs, id: \.2) { icon, label, tag in
+                ForEach(tabs, id: \.tag) { tab in
                     TabBarButton(
-                        icon: icon,
-                        label: label,
-                        isSelected: selectedTab == tag,
+                        icon: tab.icon,
+                        label: tab.title,
+                        isSelected: selectedTab == tab.tag,
                         namespace: pillSpace,
                         burstTrigger: burstTrigger
                     ) {
-                        guard selectedTab != tag else { return }
+                        guard selectedTab != tab.tag else { return }
                         Haptics.commit()
-                        playTapSound()
+                        AudioServicesPlaySystemSound(1104) // iOS system tock
                         withAnimation(.interpolatingSpring(stiffness: 190, damping: 15)) {
-                            selectedTab = tag
+                            selectedTab = tab.tag
                         }
                         burstTrigger += 1
                     }
@@ -140,17 +142,11 @@ struct CustomTabBar: View {
         }
         .frame(height: 72)
         .padding(.horizontal, 12)
-        .padding(.vertical, 12)
-    }
-
-    private func playTapSound() {
-        // 1104 = Apple's built-in soft "Tock" click, used in system pickers.
-        AudioServicesPlaySystemSound(1104)
+        .padding(.bottom, 12)
     }
 }
 
 // MARK: - Individual Tab Button
-
 private struct TabBarButton: View {
     let icon: String
     let label: String
@@ -163,45 +159,64 @@ private struct TabBarButton: View {
     @State private var breathe: CGFloat = 1.0
     @State private var pillSquish: CGFloat = 1.0
 
+    // MARK: - Body
     var body: some View {
         Button(action: action) {
             VStack(spacing: 5) {
                 ZStack {
                     if isSelected {
-                        // The pill itself morphs between tabs via matchedGeometryEffect —
-                        // this is what makes it feel liquid instead of teleporting.
+                        // Liquid pill background
                         Capsule()
                             .fill(
                                 LinearGradient(
-                                    colors: [Color.cyan.opacity(0.35), Color.purple.opacity(0.22)],
-                                    startPoint: .topLeading, endPoint: .bottomTrailing
+                                    colors: [
+                                        AppColors.accent.opacity(0.35),
+                                        Color.purple.opacity(0.22)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
                                 )
                             )
                             .matchedGeometryEffect(id: "pill", in: namespace)
                             .frame(width: 56, height: 40)
                             .scaleEffect(x: 1, y: pillSquish, anchor: .bottom)
-                            .shadow(color: .cyan.opacity(0.35), radius: 8, y: 2)
+                            .shadow(color: AppColors.accent.opacity(0.35), radius: 8, y: 2)
                     }
 
+                    // Icon
                     Image(systemName: icon)
                         .font(.system(size: isSelected ? 21 : 19, weight: .semibold))
                         .foregroundStyle(
                             isSelected
-                            ? AnyShapeStyle(LinearGradient(colors: [.white, .cyan], startPoint: .top, endPoint: .bottom))
-                            : AnyShapeStyle(Color.gray)
+                            ? AnyShapeStyle(
+                                LinearGradient(
+                                    colors: [.white, AppColors.accent],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            : AnyShapeStyle(AppColors.secondaryText)
                         )
                         .symbolEffect(.bounce, value: isSelected)
                         .scaleEffect(isSelected ? breathe : 1.0)
-                        .shadow(color: isSelected ? .cyan.opacity(0.7) : .clear, radius: isSelected ? 10 : 0)
+                        .shadow(
+                            color: isSelected ? AppColors.accent.opacity(0.7) : .clear,
+                            radius: isSelected ? 10 : 0
+                        )
 
-                    SparkBurst(trigger: isSelected ? burstTrigger : -1, tint: .cyan)
+                    SparkBurst(trigger: isSelected ? burstTrigger : -1, tint: AppColors.accent)
                 }
                 .frame(width: 56, height: 42)
                 .scaleEffect(isPressed ? 0.88 : 1.0)
 
+                // Label
                 Text(label)
-                    .font(.system(size: isSelected ? 10.5 : 9, weight: isSelected ? .bold : .medium, design: .rounded))
-                    .foregroundStyle(isSelected ? .cyan : .gray)
+                    .font(.system(
+                        size: isSelected ? 10.5 : 9,
+                        weight: isSelected ? .bold : .medium,
+                        design: .rounded
+                    ))
+                    .foregroundStyle(isSelected ? AppColors.accent : AppColors.secondaryText)
                     .opacity(isSelected ? 1 : 0.65)
             }
         }
@@ -217,15 +232,16 @@ private struct TabBarButton: View {
                 .onEnded { _ in isPressed = false }
         )
         .animation(.spring(response: 0.25, dampingFraction: 0.55), value: isPressed)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onChange(of: isSelected) { _, selected in
             if selected {
-                // Squash on landing, then spring back tall — a liquid "plop".
+                // Squash then spring back (liquid plop)
                 pillSquish = 0.7
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.42)) {
                     pillSquish = 1.0
                 }
-                // Slow breathing glow while active — handled entirely by
-                // Core Animation via repeatForever, not a Swift-side timer.
+                // Subtle breathing glow
                 withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
                     breathe = 1.07
                 }
@@ -236,26 +252,16 @@ private struct TabBarButton: View {
     }
 }
 
-// MARK: - Press Events Modifier
-// Kept for backward compatibility in case other files in the project
-// reference .pressEvents(...).
-
-extension View {
-    func pressEvents(onPress: @escaping () -> Void, onRelease: @escaping () -> Void) -> some View {
-        modifier(PressEventsModifier(onPress: onPress, onRelease: onRelease))
+// MARK: - Preview
+#Preview {
+    struct PreviewWrapper: View {
+        @State private var selected = 0
+        var body: some View {
+            ZStack(alignment: .bottom) {
+                Color(white: 0.05).ignoresSafeArea()
+                CustomTabBar(selectedTab: $selected)
+            }
+        }
     }
-}
-
-struct PressEventsModifier: ViewModifier {
-    let onPress: () -> Void
-    let onRelease: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in onPress() }
-                    .onEnded { _ in onRelease() }
-            )
-    }
+    return PreviewWrapper()
 }
